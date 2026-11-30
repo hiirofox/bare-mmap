@@ -1,18 +1,21 @@
-# bare-mmap core — dma_kill experiment
+# bare-mmap 核心算法
 
-This local, uncommitted experiment is based on `hiirofox/bare-mmap` commit `9405bb577bceedbf7dce99d545a5a62546fd4e95`. The core and HAL Emulator replace pause/restart with synchronous kill. It is a read-only, single-CPU, single-DMA, single-source and single-mapping prototype, with fail-stop I/O error handling but no recovery or writeback. No FAT32 filesystem or SoundFont synthesizer is implemented.
+当前版本在提交 `9405bb577bceedbf7dce99d545a5a62546fd4e95` 的基础上，将核心与 HAL Emulator 的 DMA 暂停及恢复接口替换为同步取消接口 `dma_kill`。这是一个只读、单核、单 DMA 引擎、单数据源、单映射的原型。I/O 错误采用停止调度的处理方式，暂不支持错误恢复和写回。核心不实现文件系统或具体应用的数据解析与计算逻辑。
 
-## Files
+## 文件说明
 
-- `baremmap.h`, `baremmap.c`: platform-independent C11 core; only includes the C-compatible driver interface and uses the eight driver operations. No OS, thread, heap allocation, clock or C++ calls in the core. `mmap` and `offset2paddr` are short-name macros for the `baremmap_mmap` and `baremmap_offset2paddr` C symbols to avoid conflicts with the host libc and C++ HAL. Define `BAREMMAP_NO_SHORT_NAMES` before including the header to disable the macros.
-- `mmap_driver_emu.h`, `mmap_driver_emu.cpp`: C ABI adapter for HAL Emulator V2; registers `page_fault` and `dma_done`, translates the extent type and forwards all eight driver operations. Host-only test helpers are guarded by `MMAP_DRIVER_EMU_HOST`. The implementation uses C++ solely because V2 uses C++17; the algorithm and test are C.
-- `test.c`: creates a real 3 GiB logical-size file, populates sample ranges, mounts it through `hal_init_file`, and reads deterministic synthetic data. Host test code verifies every returned byte. No actual FAT32 or SF2 implementation.
-- `../hal_emulator/`: updated emulator, including cancellation and deferred callback suppression.
-- `benchmark_paced.txt`, `benchmark_unpaced.txt`: measured outputs from the default 4 KiB configuration.
+- `baremmap.h`、`baremmap.c`：平台无关的 C11 核心，仅包含 C 兼容的驱动接口，并依赖八个驱动操作。核心不调用操作系统、线程、堆分配、时钟或 C++ 接口。`mmap` 和 `offset2paddr` 是分别指向 C 符号 `baremmap_mmap` 和 `baremmap_offset2paddr` 的简写宏，以避免与宿主机 libc 和 C++ HAL 的符号冲突。如需禁用这些宏，在包含头文件前定义 `BAREMMAP_NO_SHORT_NAMES`。
+- `mmap_driver_emu.h`、`mmap_driver_emu.cpp`：HAL Emulator 的 C ABI 适配层，负责注册 `page_fault` 和 `dma_done` 回调、转换连续区间类型并转发八个驱动操作。宿主机专用测试接口由 `MMAP_DRIVER_EMU_HOST` 控制。适配层使用 C++ 是因为模拟器采用 C++17，核心算法与测试程序均使用 C。
+- `test.c`：创建逻辑大小为 3 GiB 的真实文件，填充离散数据区间，通过模拟器的文件数据源接口建立映射并读取确定性生成的数据。测试程序逐字节验证读取结果，不依赖实际文件格式或文件系统内部结构。
+- `mmap_driver_aw_f101.h`、`mmap_driver_aw_f101.c`：F101/C907 平台适配，详见 [F101 驱动文档](README_F101.md)。
+- `../hal_emulator/`：支持 DMA 取消及抑制待派发完成回调的 HAL 模拟器。
+- `benchmark_paced.txt`、`benchmark_unpaced.txt`：默认 4 KiB 页大小配置下的原始测试记录。
 
-## Build and run
+## 构建与运行
 
-CMake, GCC/Clang or a recent MSVC with C11/C++17 support. Use a 64-bit host. GCC and Linux were tested here; Windows/MSVC was not executed.
+需要 CMake 和支持 C11/C++17 的 GCC、Clang 或较新版本 MSVC，建议使用 64 位宿主机。已在 Linux/GCC 环境下测试，未实际运行 Windows/MSVC 测试。
+
+在仓库根目录执行：
 
 ```sh
 cmake -S bare-mmap -B build -DCMAKE_BUILD_TYPE=Release
@@ -20,9 +23,11 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-From the build directory, run `./mmap_test` (Linux) or `Release\mmap_test.exe` (Visual Studio multi-config generator). The default runs correctness checks and paced 48 kHz access traces. Use `--unpaced` for a trace with no block-to-block pacing, or `--check` for correctness only. The program exclusively creates `baremmap-test-source.bin` in its working directory and deletes it after success. The file is sparse on the tested Linux filesystem; some Windows filesystems/configurations may allocate its full 3 GiB. An existing test file is never overwritten; remove it manually after an interrupted run.
+进入构建目录后，运行 `./mmap_test`（Linux）或 `Release\\mmap_test.exe`（Visual Studio 多配置生成器）。默认执行正确性检查和带节拍的交错读取负载测试；使用 `--unpaced` 可取消读取块之间的节拍等待，使用 `--check` 则仅执行正确性检查。
 
-To change the platform page size and static cache-slot limit:
+程序在当前工作目录中创建 `baremmap-test-source.bin`，成功结束后删除该文件。在已测试的 Linux 文件系统中，该文件为稀疏文件；部分 Windows 文件系统或配置可能实际分配全部 3 GiB 磁盘空间。程序不会覆盖已有的同名文件，若测试中断，需要手动删除残留测试文件后再运行。
+
+修改平台页大小和静态缓存窗口数量上限：
 
 ```sh
 cmake -S bare-mmap -B build16k -DBARE_MMAP_PAGE_SIZE=16384 -DBAREMMAP_MAX_SLOTS=4096
@@ -30,52 +35,62 @@ cmake --build build16k --config Release
 ctest --test-dir build16k -C Release --output-on-failure
 ```
 
-Default slot limit is 4096. For the 12 MiB, 1 KiB-page demand-only benchmark, use `-DBAREMMAP_MAX_SLOTS=16384`; otherwise the configured cache exceeds the static metadata limit. Both policies and page sizes are independent of the HAL implementation.
+默认窗口数量上限为 4096。对于 12 MiB 缓存、1 KiB 页面、单页窗口的按需加载测试，需要使用 `-DBAREMMAP_MAX_SLOTS=16384`，否则缓存所需窗口数量会超出静态元数据上限。核心的加载策略和页大小均可独立于具体 HAL 实现进行配置，核心与 HAL 必须使用相同的页大小。
 
-A freestanding check (compiler-provided standard C types only):
+Freestanding C 编译检查（仅依赖编译器提供的标准 C 类型等基础设施）：
 
 ```sh
 gcc -std=c11 -ffreestanding -pedantic-errors -Wall -Wextra -Werror -O2 -c bare-mmap/baremmap.c -o baremmap.o
 nm -u baremmap.o
 ```
 
-In the tested GCC build the only undefined symbols were `driver_lock`, `driver_unlock`, `driver_pmemalloc`, `driver_mmu_map`, `driver_mmu_unmap`, `driver_dma_start`, `driver_dma_kill`, `driver_offset2paddr`. No newlib toolchain is required for these host tests. A different target compiler may emit ordinary freestanding runtime helpers such as `memcpy` or integer arithmetic helpers.
+已测试的 GCC 构建中，未定义符号仅有 `driver_lock`、`driver_unlock`、`driver_pmemalloc`、`driver_mmu_map`、`driver_mmu_unmap`、`driver_dma_start`、`driver_dma_kill`、`driver_offset2paddr`。宿主机测试不需要 newlib 工具链。其他目标编译器可能生成 `memcpy` 或整数运算辅助函数等常规 freestanding 运行时依赖。
 
-## Core algorithm and contracts
+## 核心算法与接口契约
 
-`baremmap_init` receives the available virtual-address interval, cache bytes, window size in pages (1 to 64) and policy. It allocates one contiguous, bounded physical cache using `driver_pmemalloc`; all physical pages are reused inside this pool. The caller owns the virtual interval and must make it initially unmapped. A new init requires an idle, fresh HAL and reset mappings; there is no munmap in this prototype.
+`baremmap_init` 接收可用虚拟地址区间、缓存容量、每个窗口的页面数（1–64）和加载策略。通过 `driver_pmemalloc` 分配一块固定容量的连续物理缓存，所有物理页面均在该内存池内复用。调用者负责预留虚拟地址区间，并保证初始状态未建立映射。重新初始化要求 HAL 已处于空闲、重新初始化的状态，且原有映射已清除；当前原型不提供 `munmap` 接口。
 
-`mmap(offset,len)` records a logical range, returns the corresponding virtual base plus the within-page offset, and does not start I/O. Unaligned offset is supported. The first page includes its file-aligned prefix; the last page is mapped after valid bytes arrive. Bytes outside the requested range in those boundary pages are not part of the API and have unspecified content.
+`mmap(offset,len)` 记录逻辑数据范围，返回虚拟基址加上页内偏移，不会立即发起 I/O。支持非页对齐的偏移。首个页面包含从文件页对齐位置开始的前缀数据，最后一个页面在有效字节到达后建立映射。这两个边界页面中超出请求范围的字节不属于 API 保证范围，内容未定义。
 
-The physical cache is divided into equal windows, each assigned a logical window tag. A 64-bit ready mask tracks mapped pages and a 64-bit want mask tracks pending prefetch. Only resident windows have metadata; the number of file pages does not determine metadata size. The replacement policy is oldest last fault (not true LRU, as cache hits are not visible to these callbacks). On eviction all mapped pages in the chosen window are unmapped. An active or retained background-job window cannot be evicted. Lookup and selection are linear scans over the bounded slot array. The configured maximum slot count determines BSS usage, not the file length. The default 64-bit GCC build uses 164,152 bytes of static core data (~160.3 KiB); real page tables, stack, application, filesystem metadata and HAL memory are not included.
+物理缓存划分为等大的窗口，每个窗口对应一个逻辑窗口编号。64 位 `ready` 位图记录已建立映射的页面，64 位 `want` 位图记录待预读页面。仅驻留窗口需要元数据，其大小不随文件页面总数增长。淘汰策略选择最近一次缺页时间最早的窗口（不是严格 LRU，因为核心回调无法观察缓存命中）。淘汰时解除该窗口内所有已建立的映射。活动任务或保留的后台任务所占用的窗口不得被淘汰。查找与窗口选择采用有界槽数组上的线性扫描。静态 BSS 开销取决于配置的槽数量上限，而不是文件大小。默认 64 位 GCC 构建的核心静态数据占用为 164,152 字节（约 160.3 KiB），不包含真实页表、栈、应用程序、文件系统元数据及 HAL 内存。
 
-- `DEMAND`: benchmark uses one-page windows; only faulted pages are loaded.
-- `FORWARD`: benchmark uses 16-page windows; load the faulted page first, then asynchronously prefetch the remaining higher-address pages in that aligned window.
-- `ADAPTIVE`: same 16-page windows, but only request forward prefetch after two adjacent increasing page faults in the same window. No cache-hit observation, reverse prediction or global stream predictor is assumed.
+- `DEMAND`：基准测试采用单页窗口，仅加载发生缺页的页面。
+- `FORWARD`：基准测试采用 16 页窗口，优先加载缺页页面，再异步预读同一对齐窗口内地址更高的剩余页面。
+- `ADAPTIVE`：同样采用 16 页窗口，但仅在同一窗口内观察到两次相邻且递增的缺页后发起向前预读。不依赖缓存命中观测、逆向预测或全局访问流预测。
 
-There is at most one urgent logical job and one background logical job. An urgent fault outside the background job synchronously cancels its current DMA segment, loads the requested page, then submits the cancelled segment again with a fresh ID. A fault in the background job waits for the existing job to publish that page; the hardware contract does not permit remapping an unfinished DMA destination. A background job never allocates or evicts a cache window; only a CPU fault can do so. Pending prefetch lives in the resident slot masks and disappears on eviction. After the urgent job, the retained background job is retried first, then pending windows are selected by last-fault recency.
+核心最多保留一个紧急逻辑任务和一个后台逻辑任务。当紧急缺页不在后台任务覆盖范围内时，同步取消当前后台 DMA 区间，加载所需页面，再使用新的 ID 重新提交被取消的区间。如果缺页位于后台任务覆盖范围内，则等待现有任务完成对应页面的映射；硬件契约不允许映射尚未完成搬运的目标内存。后台任务不主动分配或淘汰缓存窗口，只有 CPU 缺页可以触发这些操作。待预读请求保存在驻留槽的位图中，并随窗口淘汰而消失。紧急任务完成后，优先重试保留的后台任务，再根据最近缺页时间选择其他待预读窗口。
 
-Every job is split by `offset2paddr`: `min(remaining, contiguous_len)`. In this experiment the core forwards offset translation to the driver, and the updated HAL simulates a chain of variable-length contiguous physical runs. If an extent ends inside an MMU page, the next segment completes that page before the mapping is published. Complete pages are mapped after each DMA completion, not before. Only successful, delivered completions advance `copied` and publish ready pages. Kill discards the current unconfirmed segment even if hardware completion is pending; all previously confirmed segments and mappings are retained. Stale IDs are ignored. A non-OK completion sets a terminal error latch (`dma_errors`), stops dispatch, and never maps the failed data. Task setup and callback processing are protected by the driver lock. The fault handler waits by repeatedly releasing and reacquiring that lock; interrupts/callbacks must run while unlocked. This is intentionally a minimal polling prototype, not an efficient platform sleep primitive. The lock must support the recursive behavior already defined by V2.
+每个逻辑任务通过 `offset2paddr` 拆分为 DMA 区间，长度为 `min(remaining, contiguous_len)`。核心将地址转换交由驱动负责，模拟器则模拟不同长度的物理连续区间及其组合。如果某个连续区间结束于 MMU 页面内部，必须等后续 DMA 区间补齐该页面后才能建立映射。每次 DMA 完成后仅映射已经完整到达的页面。只有成功且已派发的完成事件才能推进 `copied` 并更新就绪位图。Kill 丢弃当前未经确认的区间，即使硬件已经完成但回调尚未派发也是如此；此前已确认完成的区间及其映射全部保留。过期 ID 被忽略。非 OK 的完成状态会锁存终止错误（`dma_errors`）、停止后续调度，且不会将失败数据映射为有效页面。任务建立及回调处理由驱动锁保护。缺页处理函数通过反复释放和重新获取锁等待数据就绪；释放锁期间必须允许中断或回调推进任务。这是最小化的轮询等待实现，并非高效的硬件休眠机制。锁必须支持 HAL Emulator 定义的递归临界区语义。
 
-## Test workload
+## 测试负载
 
-- 3 GiB file; 128 distinct sample ranges at widely separated offsets, 256 KiB per range (32 MiB populated plus EOF fixture).
-- 16 MiB modeled physical RAM; 12 MiB data cache in every benchmark policy. Core metadata is separate from the HAL pool.
-- 4 KiB page size, 200 MB/s transfer bandwidth, 30 us startup. Physical runs repeat 32, 96, 64, 128, 32 KiB, separated by 16 KiB physical gaps. This represents fragmented file extents, not actual FAT traversal or NAND address-dependent latency.
-- 32 interleaved mono 16-bit PCM read streams; 128 frames per 48 kHz block; pitches of 0.75, 1, 1.25, 1.5; one quarter of voices sustain-loop. Four banks of 384 blocks each switch the working set; the 12 MiB cache is forced to reuse pages. Reads include two lookahead samples but do not perform interpolation or audio synthesis.
-- Correctness tests also use much smaller extents (1536, 5120, 3072, 8192 bytes) to exercise splits inside MMU pages, partial final pages, unaligned mapping, forced eviction, cross-page access, and 64-page masks.
-- Paced mode sleeps for the remainder of each nominal 2.667 ms block; unpaced mode omits that sleep. This is a host scheduler test, not a hard-real-time guarantee. If a block overruns its budget, the next block begins after it finishes (no absolute audio clock catch-up). Timing includes byte validation, polling and host scheduling, but no synthesis or DSP workload.
+负载模拟内存受限系统中多路数据流的分块交错读取、不同访问步长、局部循环访问及工作集切换。
 
-## Results (one final run per timing mode; see raw logs)
+- 3 GiB 文件中包含 128 个分布在相距较远偏移处的数据区间，每个区间为 256 KiB（实际填充 32 MiB 数据，另有文件末尾测试数据）。
+- 模拟物理 RAM 为 16 MiB，所有基准测试策略使用相同的 12 MiB 数据缓存。核心元数据不计入 HAL 内存池。
+- 默认页面大小为 4 KiB，DMA 带宽模型为 200 MB/s，启动延迟为 30 µs。物理连续区间长度按 32、96、64、128、32 KiB 循环排列，各区间之间存在 16 KiB 物理间隙。该布局模拟碎片化的文件存储区间，不模拟实际 FAT 表遍历或 NAND 地址相关延迟。
+- 32 路交错读取流，每路使用 16 位数据元素；每个读取块推进 128 个基准位置，基准推进速率为每秒 48,000 个位置。各流的访问步长比例分别为 0.75、1、1.25 和 1.5，四分之一的读取流在指定区间内循环访问。测试分四个阶段，每阶段 384 个读取块，阶段切换时更换整组读取流的数据区间，迫使 12 MiB 缓存复用物理页。每次读取额外包含两个前瞻数据元素，不执行插值或其他应用计算。
+- 正确性测试还采用更小的连续区间（1536、5120、3072、8192 字节），覆盖 MMU 页面内部的区间拆分、最后一个不完整页面、非对齐映射、强制淘汰、跨页访问及 64 页位图边界。
+- 带节拍模式的名义读取块周期为 2.667 ms，每个块完成后等待该周期的剩余时间；无节拍模式省略等待。如果某个块超出时间预算，下一个块在其结束后立即开始，不追赶绝对时间轴。该测试依赖宿主机调度，不提供硬实时保证。测量包含逐字节校验、轮询及宿主机调度开销，不包含实际应用的计算负载。
 
-| Policy | Paced faults | DMA starts | Kills | DMA MiB | Model service ms | P95 block us |
+## 测试结果
+
+以下为每种节拍模式的一次最终测试记录，完整数据见原始日志。
+
+| 策略 | 带节拍缺页次数 | DMA 启动次数 | DMA 取消次数 | 搬运量 (MiB) | 模型服务时间 (ms) | P95 读取块耗时 (µs) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| demand | 3323 | 3323 | 0 | 12.980 | 167.745 | 678.068 |
-| forward | 256 | 792 | 161 | 16.307 | 107.440 | 132.639 |
-| adaptive | 512 | 997 | 110 | 16.294 | 114.875 | 269.103 |
+| Demand | 3323 | 3323 | 0 | 12.980 | 167.745 | 678.068 |
+| Forward | 256 | 792 | 161 | 16.307 | 107.440 | 132.639 |
+| Adaptive | 512 | 997 | 110 | 16.294 | 114.875 | 269.103 |
 
-Unpaced model service times: demand 167.745 ms (0 kills), forward 238.245 ms (2892 kills), adaptive 244.199 ms (2950 kills). Cancellation can waste bandwidth when the workload provides no idle time.
+无节拍模式下的模型服务时间：Demand 为 167.745 ms（0 次取消），Forward 为 238.245 ms（2892 次取消），Adaptive 为 244.199 ms（2950 次取消）。在缺少空闲时间的负载中，取消和重新搬运可能浪费传输带宽。
 
-The trace has 52,689 page touches and 14,352,384 requested bytes in each policy. Window replacement differs between demand and prefetch policies. Timing is host-dependent and includes neither real SD command/kill latency nor audio DSP. It is not a F101 performance prediction.
+各策略使用的访问轨迹均包含 52,689 次页面访问，共请求 14,352,384 字节。按需策略与预读策略的窗口配置不同，比较结果也包含缓存淘汰组织方式的影响。耗时受宿主机环境影响，不包含真实 SD 命令及取消传输延迟，也不包含应用计算负载。这些数据可用于分析加载策略及预读与重读之间的权衡，不能作为 F101 或其他硬件的实际性能预测。
 
-Validation: default CTest, 20 repeated runs of HAL/mmap correctness, deterministic `core_kill_contract`, 1/16/64 KiB page-size tests (larger static slot limit), and ASan/UBSan passed. The deterministic test verifies confirmed extent retention, exact retry addresses/length with a new ID, stale callback rejection and no mapping on I/O error. The normal emulator does not inject I/O errors. The F101 driver and core passed RV32 declaration-fixture compilation and partial linking; see `README_F101.md` for limitations. No Git commit or push was performed.
+原始日志：[带节拍测试](benchmark_paced.txt)、[无节拍测试](benchmark_unpaced.txt)。
+
+## 验证范围
+
+已通过默认 CTest、20 轮 HAL/mmap 正确性重复测试、确定性 `core_kill_contract` 测试、1/16/64 KiB 页大小测试（必要时扩大静态槽数量上限）以及 ASan/UBSan 检查。确定性测试验证了已确认区间的保留、使用新 ID 按原地址和长度重试、忽略过期回调，以及 I/O 失败时不建立映射。常规模拟器不注入 I/O 错误。
+
+F101 驱动与核心已通过基于 SDK 声明桩的 RV32 编译及部分链接检查，尚未完成完整 SDK 构建及实机测试，详见 [F101 驱动文档](README_F101.md)。验证脚本及日志位于 [validation/](../validation/)。
