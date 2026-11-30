@@ -11,13 +11,13 @@ typedef struct {
 typedef struct {
     size_t slot, first, count, total, copied, segment, published;
     mmap_dma_id_t id;
-    int valid, paused;
+    int valid;
 } job_t;
 typedef struct {
     baremmap_config_t cfg;
     mmap_paddr_t physical;
     size_t slots, window_bytes, source_start, data_len, pages;
-    int mounted;
+    int mounted, failed;
     uint64_t clock;
     slot_t slot[BAREMMAP_MAX_SLOTS];
     job_t urgent, background;
@@ -94,15 +94,13 @@ static void submit(job_t *j) {
 static void dispatch(void) {
     job_t *j = &core.background;
     size_t next = SIZE_MAX;
+    if (core.failed) return;
     if (core.urgent.valid) {
         if (!core.urgent.id) submit(&core.urgent);
         return;
     }
     if (j->valid) {
-        if (j->paused) {
-            j->paused = 0;
-            driver_dma_restart(j->id);
-        } else if (!j->id) submit(j);
+        if (!j->id) submit(j);
         return;
     }
     if (core.cfg.policy == BAREMMAP_DEMAND) return;
@@ -125,7 +123,7 @@ int baremmap_init(const baremmap_config_t *cfg) {
     core.slots = windows;
     core.window_bytes = cfg->window_pages * MMAP_PAGE_SIZE;
     core.physical = driver_pmemalloc(windows * core.window_bytes);
-    core.mounted = 0;
+    core.mounted = core.failed = 0;
     core.clock = 0;
     core.urgent = core.background = (job_t){0};
     core.stats = (baremmap_stats_t){0};
@@ -152,6 +150,7 @@ void page_fault(mmap_vaddr_t vaddr) {
     local = page % core.cfg.window_pages;
     bit = UINT64_C(1) << local;
     driver_lock();
+    if (core.failed) { driver_unlock(); return; }
     ++core.stats.faults;
     slot = find_or_allocate(tag);
     slot_t *s = &core.slot[slot];
@@ -165,15 +164,15 @@ void page_fault(mmap_vaddr_t vaddr) {
     if (!(s->ready & bit)) {
         if (covers(&core.background, slot, local)) ++core.stats.prefetch_waits;
         else {
-            if (core.background.valid && core.background.id && !core.background.paused) {
-                driver_dma_pause(core.background.id);
-                core.background.paused = 1;
+            if (core.background.valid && core.background.id) {
+                driver_dma_kill(core.background.id);
+                core.background.id = 0;
             }
             make_job(&core.urgent, slot, local, 1);
         }
     }
     dispatch();
-    while (!(s->ready & bit)) {
+    while (!(s->ready & bit) && !core.failed) {
         driver_unlock();
         driver_lock();
     }
@@ -182,14 +181,20 @@ void page_fault(mmap_vaddr_t vaddr) {
 void dma_done(mmap_dma_id_t id, mmap_dma_status_t status) {
     job_t *j;
     size_t complete, n;
-    (void)status;
     driver_lock();
     if (core.urgent.valid && core.urgent.id == id) j = &core.urgent;
     else if (core.background.valid && core.background.id == id) j = &core.background;
     else { driver_unlock(); return; }
+    if (status != MMAP_DMA_OK) {
+        j->id = 0;
+        j->valid = 0;
+        core.failed = 1;
+        ++core.stats.dma_errors;
+        driver_unlock();
+        return;
+    }
     j->copied += j->segment;
     j->id = 0;
-    j->paused = 0;
     complete = j->copied == j->total ? j->count : j->copied / MMAP_PAGE_SIZE;
     n = complete - j->published;
     if (n) {

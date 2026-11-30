@@ -6,7 +6,6 @@
 struct HalConfig {
     double bandwidth_MBps = 100.0;
     double startup_us = 20.0;
-    double resume_us = 20.0;
     std::size_t extent_bytes = 0;
     bool precise_timing = true;
     std::size_t physical_memory_size = 16 * 1024 * 1024;
@@ -18,8 +17,8 @@ struct HalStats {
     std::uint64_t page_faults = 0;
     std::uint64_t dma_starts = 0;
     std::uint64_t dma_completions = 0;
-    std::uint64_t dma_pauses = 0;
-    std::uint64_t dma_restarts = 0;
+    std::uint64_t dma_kills = 0;
+    std::uint64_t dma_suppressed = 0;
     std::uint64_t dma_bytes = 0;
     std::uint64_t page_fault_wait_ns = 0;
     std::uint64_t page_fault_max_ns = 0;

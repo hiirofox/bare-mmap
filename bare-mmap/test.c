@@ -71,7 +71,7 @@ static void checked_read(mmap_vaddr_t addr, size_t offset, size_t len, uint8_t *
     page_touches += (addr % MMAP_PAGE_SIZE + len - 1) / MMAP_PAGE_SIZE + 1;
 }
 static mmap_vaddr_t mount_file(baremmap_policy_t policy, size_t window_pages, size_t cache_bytes, const size_t *pattern, size_t pattern_count, size_t offset, size_t len) {
-    emu_config_t hw = {16 * MIB, 200, 30, 30, 16 * 1024, pattern, pattern_count, 1};
+    emu_config_t hw = {16 * MIB, 200, 30, 16 * 1024, pattern, pattern_count, 1};
     baremmap_config_t config = {VBASE, FILE_SIZE + MMAP_PAGE_SIZE, cache_bytes, window_pages, policy};
     emu_open_file(&hw, path);
     check(baremmap_init(&config), "core init failed");
@@ -97,7 +97,7 @@ static void correctness(void) {
         baremmap_stats_t s = baremmap_stats();
         emu_stats_t h = emu_stats();
         check(s.evicted_pages > 0, "eviction was not exercised");
-        check(s.faults == h.page_faults && h.dma_starts == h.dma_completions, "inconsistent callback stats");
+        check(s.faults == h.page_faults && h.dma_starts == h.dma_completions + h.dma_kills - h.dma_suppressed && !s.dma_errors, "inconsistent callback stats");
         check(h.physical_memory_used <= 4 * P && h.mapped_pages_peak <= 4, "cache limit exceeded");
         emu_close();
         const size_t start = sample_offset(0) + 3;
@@ -181,7 +181,7 @@ static void benchmark(baremmap_policy_t policy, const char *name, size_t window,
     emu_stats_t h = emu_stats();
     baremmap_stats_t s = baremmap_stats();
     qsort(durations, PHASES * BLOCKS, sizeof(durations[0]), cmp_u64);
-    check(h.page_faults == s.faults && h.dma_starts == h.dma_completions, "benchmark callback stats inconsistent");
+    check(h.page_faults == s.faults && h.dma_starts == h.dma_completions + h.dma_kills - h.dma_suppressed && !s.dma_errors, "benchmark callback stats inconsistent");
     check(h.physical_memory_used == s.cache_bytes && h.physical_memory_used <= 12 * MIB, "benchmark RAM limit");
     printf("%s,%s,%zu,%zu,%zu,%" PRIu64 ",%" PRIu64 ",%.4f,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%" PRIu64 ",%" PRIu64 ",%.3f,%.3f\n",
         name, paced ? "paced" : "unpaced", window, s.cache_bytes, s.metadata_bytes, logical_bytes, page_touches,
@@ -192,7 +192,7 @@ static void benchmark(baremmap_policy_t policy, const char *name, size_t window,
         (double)sum / (PHASES * BLOCKS) / 1e3, (double)durations[(PHASES * BLOCKS * 95 + 99) / 100 - 1] / 1e3,
         (double)worst / 1e3, (double)cold_max / 1e3, missed, cold_missed,
         (double)(workload_end - start) / 1e6, (double)(end - workload_end) / 1e6);
-    printf("# %s: pauses=%" PRIu64 ", restarts=%" PRIu64 ", mapped_peak=%" PRIu64 ", busy_ms=%.3f, idle_ms=%.3f\n", name, h.dma_pauses, h.dma_restarts, h.mapped_pages_peak, (double)h.dma_busy_ns / 1e6, (double)h.dma_idle_ns / 1e6);
+    printf("# %s: kills=%" PRIu64 ", suppressed=%" PRIu64 ", mapped_peak=%" PRIu64 ", busy_ms=%.3f, idle_ms=%.3f\n", name, h.dma_kills, h.dma_suppressed, h.mapped_pages_peak, (double)h.dma_busy_ns / 1e6, (double)h.dma_idle_ns / 1e6);
     fflush(stdout);
     emu_close();
 }

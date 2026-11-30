@@ -1,8 +1,8 @@
 correctness: PASS (fragmentation, unaligned map, eviction, partial EOF, 64-page window)
 policy,timing,window_pages,cache_bytes,metadata_bytes,logical_bytes,page_touches,page_hit_pct,faults,demand_pages,prefetch_pages,prefetch_waits,evicted_pages,dma_starts,dma_MiB,dma_model_ms,fault_wait_ms,fault_avg_us,fault_max_us,block_avg_us,block_p95_us,block_max_us,cold_max_us,blocks_over_budget,cold_over_budget,workload_ms,drain_ms
-demand,paced,1,12582912,164144,14352384,52689,93.6932,3323,3323,0,0,251,3323,12.980,167.745,362.051,108.953,6281.290,286.884,611.603,7055.065,3242.851,11,2,4242.329,0.000
-# demand: pauses=0, restarts=0, mapped_peak=3072, busy_ms=226.031, idle_ms=4016.498
-forward,paced,16,12582912,164144,14352384,52689,99.5141,256,256,3840,0,1024,631,16.000,107.556,33.978,132.726,1225.101,52.209,150.382,3472.923,3472.923,5,4,4226.961,0.000
-# forward: pauses=158, restarts=158, mapped_peak=3072, busy_ms=131.614, idle_ms=4095.431
-adaptive,paced,16,12582912,164144,14352384,52689,99.0283,512,512,3584,0,1024,887,16.000,113.736,57.614,112.527,1544.763,75.808,266.985,15192.380,4681.688,5,4,4244.214,0.000
-# adaptive: pauses=108, restarts=108, mapped_peak=3072, busy_ms=132.895, idle_ms=4111.402
+demand,paced,1,12582912,164152,14352384,52689,93.6932,3323,3323,0,0,251,3323,12.980,167.745,403.625,121.464,6360.218,317.660,678.068,9934.822,4442.266,15,4,4257.442,0.000
+# demand: kills=0, suppressed=0, mapped_peak=3072, busy_ms=239.075, idle_ms=4018.589
+forward,paced,16,12582912,164152,14352384,52689,99.5141,256,256,3840,0,1024,792,16.307,107.440,41.585,162.441,2912.515,51.847,132.639,3699.045,3649.236,6,4,4240.219,0.000
+# forward: kills=161, suppressed=2, mapped_peak=3072, busy_ms=125.079, idle_ms=4115.349
+adaptive,paced,16,12582912,164152,14352384,52689,99.0283,512,512,3584,0,1024,997,16.294,114.875,64.215,125.419,1244.222,67.526,269.103,4010.518,4010.518,4,4,4240.580,0.000
+# adaptive: kills=110, suppressed=1, mapped_peak=3072, busy_ms=134.191, idle_ms=4106.604

@@ -119,7 +119,6 @@ struct Job {
     paddr_t dst;
     std::size_t len;
     std::size_t copied = 0;
-    double progress = 0;
     double delay = 0;
     double segment_seconds = 0;
     Clock::time_point started{}, deadline{};
@@ -157,7 +156,7 @@ struct Simulator {
         require(pf && done, "callbacks must be registered");
         require(config.physical_memory_size && config.physical_memory_size % HAL_PAGE_SIZE == 0, "RAM size must be page aligned");
         require(std::isfinite(config.bandwidth_MBps) && config.bandwidth_MBps > 0 && std::isfinite(bandwidth()), "invalid bandwidth");
-        require(std::isfinite(config.startup_us) && config.startup_us >= 0 && std::isfinite(config.resume_us) && config.resume_us >= 0, "invalid delay");
+        require(std::isfinite(config.startup_us) && config.startup_us >= 0, "invalid delay");
         ram.resize(config.physical_memory_size);
         born = Clock::now();
     }
@@ -214,7 +213,7 @@ struct Simulator {
         }
     }
     void arm(Job& j) {
-        j.segment_seconds = j.delay + (static_cast<double>(j.len) - j.progress) / bandwidth();
+        j.segment_seconds = j.delay + static_cast<double>(j.len) / bandwidth();
         j.started = Clock::now();
         const auto max_seconds = Seconds(Clock::time_point::max() - j.started).count();
         require(std::isfinite(j.segment_seconds) && j.segment_seconds >= 0 && j.segment_seconds < max_seconds / 2, "DMA duration too large");
@@ -244,23 +243,29 @@ struct Simulator {
     void settle() {
         if (active && Clock::now() >= jobs.at(active).deadline) finish();
     }
-    void pause(dma_id_t id) {
+    void kill(dma_id_t id) {
         settle();
-        if (active != id || !id) return;
-        auto& j = jobs.at(id);
-        const auto now = Clock::now();
-        if (now >= j.deadline) { finish(); return; }
-        auto elapsed = std::min(j.segment_seconds, Seconds(now - j.started).count());
-        model_seconds += elapsed;
-        const auto used_delay = std::min(j.delay, elapsed);
-        j.delay -= used_delay;
-        elapsed -= used_delay;
-        j.progress = std::min(static_cast<double>(j.len), j.progress + elapsed * bandwidth());
-        copy_to(j, static_cast<std::size_t>(j.progress));
-        stats.dma_busy_ns += ns(Clock::now() - j.started);
-        active = 0;
-        ++stats.dma_pauses;
-        changed();
+        if (active == id) {
+            auto& j = jobs.at(id);
+            const auto now = Clock::now();
+            const auto elapsed = std::min(j.segment_seconds, Seconds(now - j.started).count());
+            model_seconds += elapsed;
+            const auto progress = std::max(0.0, elapsed - j.delay) * bandwidth();
+            copy_to(j, static_cast<std::size_t>(std::min(static_cast<double>(j.len), progress)));
+            stats.dma_busy_ns += ns(now - j.started);
+            jobs.erase(id);
+            active = 0;
+            ++stats.dma_kills;
+            changed();
+            return;
+        }
+        const auto it = std::find(completions.begin(), completions.end(), id);
+        if (it != completions.end()) {
+            completions.erase(it);
+            ++stats.dma_kills;
+            ++stats.dma_suppressed;
+            changed();
+        }
     }
     void run_dma() {
         std::unique_lock<std::mutex> guard(mutex);
@@ -287,16 +292,18 @@ struct Simulator {
         for (;;) {
             cv.wait(guard, [&] { return stopping || !completions.empty(); });
             if (stopping) return;
-            const auto id = completions.front();
-            completions.pop_front();
-            ++callbacks_inflight;
             guard.unlock();
+            bool inflight = false;
             try {
                 std::lock_guard<std::recursive_mutex> irq(gate);
-                {
-                    std::lock_guard<std::mutex> state(mutex);
-                    check_error();
-                }
+                guard.lock();
+                check_error();
+                if (completions.empty()) continue;
+                const auto id = completions.front();
+                completions.pop_front();
+                ++callbacks_inflight;
+                inflight = true;
+                guard.unlock();
                 in_done = true;
                 try {
                     dma_done(id, DmaStatus::OK);
@@ -308,8 +315,8 @@ struct Simulator {
                 }
                 in_done = false;
             } catch (...) {
-                guard.lock();
-                --callbacks_inflight;
+                if (!guard.owns_lock()) guard.lock();
+                if (inflight) --callbacks_inflight;
                 fail();
                 return;
             }
@@ -441,7 +448,7 @@ dma_id_t dma_start(paddr_t src, paddr_t dst, std::size_t len) {
     std::lock_guard<std::mutex> state(s.mutex);
     s.check_error();
     s.settle();
-    require(!s.active, "DMA engine busy; pause active task first");
+    require(!s.active, "DMA engine busy; kill active task first");
     const auto offset = s.layout.resolve(src, len);
     s.check_ram(dst, len);
     s.check_no_dma(dst, len);
@@ -455,25 +462,13 @@ dma_id_t dma_start(paddr_t src, paddr_t dst, std::size_t len) {
     ++s.stats.dma_starts;
     return id;
 }
-void dma_pause(dma_id_t id) {
+void dma_kill(dma_id_t id) {
     auto& s = sim();
+    std::lock_guard<std::recursive_mutex> irq(s.gate);
     std::lock_guard<std::mutex> state(s.mutex);
     s.check_error();
     require(id && id < s.next_id, "unknown DMA ID");
-    s.pause(id);
-}
-void dma_restart(dma_id_t id) {
-    auto& s = sim();
-    std::lock_guard<std::mutex> state(s.mutex);
-    s.check_error();
-    require(id && id < s.next_id, "unknown DMA ID");
-    s.settle();
-    auto it = s.jobs.find(id);
-    if (it == s.jobs.end() || s.active == id) return;
-    require(!s.active, "DMA engine busy; pause active task first");
-    it->second.delay += s.config.resume_us / 1000000.0;
-    s.arm(it->second);
-    ++s.stats.dma_restarts;
+    s.kill(id);
 }
 void hal_read(vaddr_t vaddr, void* dst, std::size_t len) {
     check_cpu_context();
@@ -528,7 +523,7 @@ void hal_wait_idle() {
     std::unique_lock<std::mutex> state(s.mutex);
     s.cv.wait(state, [&] { return s.stopping || (!s.active && s.completions.empty() && s.callbacks_inflight == 0); });
     s.check_error();
-    require(s.jobs.empty(), "DMA idle with stranded paused tasks");
+    require(s.jobs.empty(), "DMA idle with unfinished tasks");
 }
 HalStats hal_stats() {
     auto& s = sim();

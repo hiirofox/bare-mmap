@@ -11,7 +11,7 @@ using dma_id_t = std::uint64_t;
 inline constexpr std::size_t HAL_PAGE_SIZE = BARE_MMAP_PAGE_SIZE;
 static_assert(HAL_PAGE_SIZE && !(HAL_PAGE_SIZE & (HAL_PAGE_SIZE - 1)), "page size must be a power of two");
 
-enum class DmaStatus { OK };
+enum class DmaStatus { OK, ERROR };
 struct PhysicalExtent {
     paddr_t paddr;
     std::size_t contiguous_len;
@@ -25,6 +25,5 @@ paddr_t pmemalloc(std::size_t size);
 void mmu_map(paddr_t paddr, vaddr_t vaddr, std::size_t len);
 void mmu_unmap(paddr_t paddr, vaddr_t vaddr, std::size_t len);
 dma_id_t dma_start(paddr_t src, paddr_t dst, std::size_t len);
-void dma_pause(dma_id_t id);
-void dma_restart(dma_id_t id);
+void dma_kill(dma_id_t id);
 PhysicalExtent offset2paddr(std::size_t offset);

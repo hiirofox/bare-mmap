@@ -19,7 +19,7 @@ typedef struct {
     baremmap_policy_t policy;
 } baremmap_config_t;
 typedef struct {
-    uint64_t faults, evicted_pages, demand_pages, prefetch_pages, prefetch_waits;
+    uint64_t faults, evicted_pages, demand_pages, prefetch_pages, prefetch_waits, dma_errors;
     size_t cache_bytes, metadata_bytes;
 } baremmap_stats_t;
 

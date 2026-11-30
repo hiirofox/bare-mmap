@@ -81,7 +81,6 @@ HalConfig config() {
     cfg.physical_memory_size = 3 * P;
     cfg.bandwidth_MBps = 100;
     cfg.startup_us = 2;
-    cfg.resume_us = 3;
     return cfg;
 }
 void test_fault_and_reuse() {
@@ -127,33 +126,25 @@ void test_preemption() {
     auto cfg = config();
     cfg.bandwidth_MBps = static_cast<double>(P) / 100000.0;
     cfg.startup_us = 200;
-    cfg.resume_us = 100;
     cfg.extent_bytes = P;
     hal_init_generated(cfg, 3 * P, page_fault, dma_done);
     phys = pmemalloc(3 * P);
     lock();
     const auto background = dma_start(offset2paddr(0).paddr, phys, P);
     std::this_thread::sleep_for(std::chrono::milliseconds(3));
-    dma_pause(background);
+    dma_kill(background);
     const auto partial = hal_stats().dma_bytes;
-    check(partial < P && hal_stats().dma_pauses == 1, "background did not pause in time");
-    rejected([&] { mmu_map(phys, V, P); }, "mapped paused DMA destination");
-    rejected([&] { dma_start(offset2paddr(P).paddr, phys + P / 2, P); }, "overlapping paused DMA allowed");
+    check(partial < P && hal_stats().dma_kills == 1, "background did not cancel in time");
     const auto urgent = dma_start(offset2paddr(P).paddr, phys + P, P);
     rejected([&] { dma_start(offset2paddr(2 * P).paddr, phys + 2 * P, P); }, "second active DMA allowed");
     until([] { return hal_stats().dma_completions == 1; });
     check(done.empty(), "callback escaped lock");
-    dma_pause(urgent);
-    dma_restart(urgent);
-    dma_restart(background);
+    const auto retry = dma_start(offset2paddr(0).paddr, phys, P);
     unlock();
     hal_wait_idle();
-    check(done == std::vector<dma_id_t>{urgent, background}, "callback order or multiplicity");
-    check(hal_stats().dma_pauses == 1 && hal_stats().dma_restarts == 1, "pause/restart stats");
-    const auto stats = hal_stats();
-    check(stats.dma_bytes == 2 * P, "DMA progress was lost or duplicated");
-    const auto expected_ns = 200500000ULL;
-    check(stats.dma_model_ns >= expected_ns - 10 && stats.dma_model_ns <= expected_ns + 10, "modeled transfer time incorrect");
+    check(done == std::vector<dma_id_t>{urgent, retry}, "callback order or multiplicity");
+    check(hal_stats().dma_kills == 1, "kill stats");
+    check(hal_stats().dma_bytes == 2 * P + partial, "retry did not reread cancelled bytes");
     mmu_map(phys, V, 2 * P);
     allow_fault = false;
     read_equal(V + P - 11, P - 11, 22);
@@ -212,28 +203,31 @@ void test_file_and_fast_completion() {
     until([] { return hal_stats().dma_completions == 1; });
     unlock();
     check(done.empty(), "nested unlock delivered callback early");
-    dma_pause(id);
-    dma_restart(id);
+    dma_kill(id);
+    const auto retry = dma_start(offset2paddr(P).paddr, phys, P + 9);
     check(done.empty(), "completed task callback escaped lock");
     unlock();
     hal_wait_idle();
-    check(done == std::vector<dma_id_t>{id}, "fast callback duplicated");
+    check(done == std::vector<dma_id_t>{retry}, "cancelled completion callback delivered");
+    check(hal_stats().dma_suppressed == 1, "pending completion not suppressed");
     mmu_map(phys, V, 2 * P);
     read_equal(V, P, P + 9);
     rejected([&] { dma_start(offset2paddr(2 * P).paddr, phys, 10); }, "EOF overrun allowed");
     hal_shutdown();
     std::remove(path);
 }
-void test_stranded_pause() {
+void test_cancel_idle() {
     reset();
     auto cfg = config();
     cfg.startup_us = 1000000;
     hal_init_generated(cfg, P, page_fault, dma_done);
     phys = pmemalloc(P);
     auto id = dma_start(offset2paddr(0).paddr, phys, P);
-    dma_pause(id);
-    rejected([] { hal_wait_idle(); }, "stranded pause did not fail");
-    rejected([] { hal_shutdown(); }, "shutdown silently abandoned a task");
+    dma_kill(id);
+    dma_kill(id);
+    hal_wait_idle();
+    check(done.empty() && hal_stats().dma_kills == 1, "cancelled task callback or repeated kill");
+    hal_shutdown();
 }
 }
 int main() {
@@ -242,7 +236,7 @@ int main() {
         test_preemption();
         test_extent_pattern_and_large_source();
         test_file_and_fast_completion();
-        test_stranded_pause();
+        test_cancel_idle();
         std::cout << "HAL validation passed (page size " << P << ")\n";
         return 0;
     } catch (const std::exception& e) {

@@ -1,0 +1,10 @@
+         U __real_riscv_handle_exception
+         U f_lseek
+         U flush_dcache_range
+         U invalidate_dcache_range
+         U irq_enable
+         U irq_install_handler
+         U memcpy
+         U memset
+         U time_us
+RV32 declaration-fixture compile and partial link: PASS
