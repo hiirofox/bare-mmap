@@ -1,0 +1,8 @@
+correctness: PASS (fragmentation, unaligned map, eviction, partial EOF, 64-page window)
+policy,timing,window_pages,cache_bytes,metadata_bytes,logical_bytes,page_touches,page_hit_pct,faults,demand_pages,prefetch_pages,prefetch_waits,evicted_pages,dma_starts,dma_MiB,dma_model_ms,fault_wait_ms,fault_avg_us,fault_max_us,block_avg_us,block_p95_us,block_max_us,cold_max_us,blocks_over_budget,cold_over_budget,workload_ms,drain_ms
+demand,unpaced,1,12582912,164144,14352384,52689,93.6932,3323,3323,0,0,251,3323,12.980,167.745,272.903,82.125,2562.257,205.132,461.322,5856.822,5856.822,5,4,315.127,0.000
+# demand: pauses=0, restarts=0, mapped_peak=3072, busy_ms=186.756, idle_ms=128.482
+forward,unpaced,16,12582912,164144,14352384,52689,93.7900,3272,3262,668,10,858,3380,15.352,279.716,305.424,93.345,3197.767,211.749,478.097,3453.144,3167.031,5,4,325.502,42.465
+# forward: pauses=3261, restarts=3261, mapped_peak=3072, busy_ms=294.368, idle_ms=73.673
+adaptive,unpaced,16,12582912,164144,14352384,52689,93.7900,3272,3260,652,12,840,3380,15.281,278.328,330.364,100.967,4553.030,238.991,534.280,7194.254,6853.090,10,3,367.150,33.454
+# adaptive: pauses=3227, restarts=3227, mapped_peak=3072, busy_ms=319.666, idle_ms=81.002
